@@ -52,11 +52,13 @@ _TAHOE_NATIVE_T2_MODELS = ("MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4",
 
 # T2 Macs whose own firmware already gives the Intel iGPU AAPL,ig-platform-id/device-id values
 # macOS Tahoe's Coffee Lake framebuffer handles, so they get no framebuffer DeviceProperties:
-# - Macmini8,1: a real one reports device-id 0x3E9B / AAPL,ig-platform-id 0x3E9B0007 (and
-#   AAPL,GfxYTile 1). BridgePatcher injected the same two values plus a framebuffer-con0 patch.
+# - Macmini8,1: reports device-id 0x3E9B / AAPL,ig-platform-id 0x3E9B0007 natively.
+# - MacBookPro15,1 / 15,3: Tahoe's AppleIntelCFLGraphicsFramebuffer handles their native
+#   0x3E9B0009 eDP platform-id; injecting connector-less 0x3E9B0006 + con0-type=0 turns off
+#   display outputs and stalls WindowServer at the Apple logo.
 # - Models Tahoe supports natively boot with their firmware's values. The "connector-less"
 #   platform-id injected for MacBookPro16,1/16,4 turned off the iGPU's display outputs.
-_T2_NATIVE_FRAMEBUFFER_MODELS = {"Macmini8,1"} | set(_TAHOE_NATIVE_T2_MODELS)
+_T2_NATIVE_FRAMEBUFFER_MODELS = {"Macmini8,1", "MacBookPro15,1", "MacBookPro15,3"} | set(_TAHOE_NATIVE_T2_MODELS)
 
 
 def is_unsupported_t2_mac(model: str) -> bool:
@@ -377,6 +379,16 @@ class BuildSecurity:
                     # Single-iGPU models require -igfxvesa to bypass the unaccelerated console hang at cons[.
                     if self.model in ("MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4"):
                         self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-wegoff{t2_force_arg} -amfipassbeta")
+                        if self.model == "MacBookPro15,1":
+                            # Stock Tahoe removed AMDRadeonX4000 (Polaris) and AppleMuxControl2
+                            # ConfigMap for Mac-937A206F2EE63C01, so keep gmux routed to the
+                            # native Intel UHD 630 iGPU during installer/unpatched Tahoe boots.
+                            logging.info("- MacBookPro15,1: Routing gmux to iGPU via gpu-power-prefs")
+                            GPU_PREFS_GUID = "FA4CE28D-B62F-4C99-9CC3-6815686E30F9"
+                            self._set_nvram_value(GPU_PREFS_GUID, "gpu-power-prefs", binascii.unhexlify("01000000"), overwrite=True)
+                            delete_list = self._ensure_path("NVRAM", "Delete", GPU_PREFS_GUID, default=list)
+                            if "gpu-power-prefs" not in delete_list:
+                                delete_list.append("gpu-power-prefs")
                     else:
                         self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-igfxvesa{t2_force_arg} -amfipassbeta")
 

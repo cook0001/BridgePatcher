@@ -66,6 +66,7 @@ APPLE_BOOT_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 # reports), and the T2 Macs Tahoe supports natively.
 NATIVE_FRAMEBUFFER_MODELS = {
     "Macmini8,1",
+    "MacBookPro15,1", "MacBookPro15,3",
     "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4",
     "iMac20,1", "iMac20,2",
 }
