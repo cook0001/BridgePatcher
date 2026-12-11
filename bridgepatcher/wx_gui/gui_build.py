@@ -18,7 +18,8 @@ from ..efi_builder import build
 
 from ..support import (
     global_settings,
-    utilities
+    t2_preflight,
+    utilities,
 )
 
 from ..wx_gui import (
@@ -26,6 +27,8 @@ from ..wx_gui import (
     gui_install_oc,
     gui_support
 )
+
+logger = logging.getLogger(__name__)
 
 class BuildFrame(wx.Frame):
     """
@@ -175,24 +178,48 @@ class BuildFrame(wx.Frame):
         frame.SetSize((-1, return_button.GetPosition()[1] + return_button.GetSize()[1] + 40))
 
 
-    def _warn_outdated_host_os(self) -> bool:
+    def _open_app_store(self, app_store_link: str) -> None:
+        logging.info("- Opening the App Store, not building OpenCore")
+        # /usr/bin/open instead of webbrowser.open(), see gui_install_oc.py. It also
+        # hands macappstores:// straight to App Store.app through Launch Services.
+        try:
+            subprocess.run(["/usr/bin/open", app_store_link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            logging.warning(f"Could not open {app_store_link} in the App Store ({error}), please open it manually")
+
+
+    def _abort_build_after_gate(self) -> None:
+        if self.constants.Experimental_Features:
+            if hasattr(self, "build_button"):
+                self.build_button.Enable()
+            self.return_button.Enable()
+            return
+        self.constants.update_stage = gui_support.AutoUpdateStages.INACTIVE
+        self.on_return_to_main_menu()
+
+
+    def _warn_outdated_host_os(self, include_t2_bridgeos_note: bool = True) -> bool:
         """
         Warn if this Mac runs a macOS older than its last officially supported one
-        (and, on unsupported T2 Macs, about bridgeOS firmware). Skipped when building
-        for another model, see utilities.outdated_host_os_warning().
+        (and, on unsupported T2 Macs, about bridgeOS firmware unless already
+        verified). Skipped when building for another model, see
+        utilities.outdated_host_os_warning().
 
         Returns:
             bool: True to go on with the build, False if the user chose to update
                   macOS first (Open App Store)
         """
-        message, app_store_link = utilities.outdated_host_os_warning(self.constants)
+        message, app_store_link = utilities.outdated_host_os_warning(
+            self.constants,
+            include_t2_bridgeos_note=include_t2_bridgeos_note,
+        )
         if message == "":
             return True
 
         logging.warning("Host macOS is older than the last officially supported version for this Mac")
 
         style = wx.ICON_WARNING | (wx.YES_NO if app_store_link else wx.OK)
-        dialog = wx.MessageDialog(self.frame_modal, message, "Outdated macOS Version", style)
+        dialog = wx.MessageDialog(self.frame_modal or self, message, "Outdated macOS Version", style)
         if app_store_link:
             dialog.SetYesNoLabels("Open App Store", "Continue")
         response = dialog.ShowModal()
@@ -201,13 +228,7 @@ class BuildFrame(wx.Frame):
         if not (app_store_link and response == wx.ID_YES):
             return True
 
-        logging.info("- Opening the App Store, not building OpenCore")
-        # /usr/bin/open instead of webbrowser.open(), see gui_install_oc.py. It also
-        # hands macappstores:// straight to App Store.app through Launch Services.
-        try:
-            subprocess.run(["/usr/bin/open", app_store_link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            logging.warning(f"Could not open {app_store_link} in the App Store ({error}), please open it manually")
+        self._open_app_store(app_store_link)
         return False
 
 
@@ -215,14 +236,82 @@ class BuildFrame(wx.Frame):
         """
         Invokes build function and waits for it to finish
         """
-        if not self._warn_outdated_host_os():
-            if self.constants.Experimental_Features:
-                self.build_button.Enable()
-                self.return_button.Enable()
+        target_model = self.constants.custom_model or self.constants.computer.real_model
+        host_model = self.constants.computer.real_model
+        host_is_hackintosh = getattr(self.constants, "host_is_hackintosh", False)
+
+        outdated_message, outdated_app_store_link = utilities.outdated_host_os_warning(self.constants)
+        outdated_includes_t2_note = bool(outdated_message) and utilities.is_t2_mac(host_model)
+
+        preflight = None
+        if not self.constants.validate:
+            preflight_holder: list[t2_preflight.T2PreflightResult] = []
+
+            def _run_preflight() -> None:
+                try:
+                    preflight_holder.append(
+                        t2_preflight.run_t2_preflight(
+                            target_model,
+                            host_model,
+                            include_unreadable_bridge_warning=not outdated_includes_t2_note,
+                            host_is_hackintosh=host_is_hackintosh,
+                        )
+                    )
+                except (OSError, RuntimeError, ValueError) as exc:
+                    logger.warning("T2 pre-flight check failed unexpectedly: %s", exc)
+
+            preflight_thread = threading.Thread(target=_run_preflight)
+            preflight_thread.start()
+            gui_support.wait_for_thread(preflight_thread)
+
+            if not self or not self.frame_modal:
                 return
-            self.constants.update_stage = gui_support.AutoUpdateStages.INACTIVE
-            self.on_return_to_main_menu()
+
+            if preflight_holder:
+                preflight = preflight_holder[0]
+
+        if preflight is not None and preflight.blocked:
+            summary = t2_preflight.format_preflight_summary(preflight)
+            logger.error("T2 pre-flight gate blocked build for %s:\n%s", target_model, summary)
+            style = wx.ICON_ERROR | (wx.YES_NO if outdated_app_store_link else wx.OK)
+            dialog = wx.MessageDialog(
+                parent=self.frame_modal or self,
+                message=summary,
+                caption="T2 Pre-Flight Check Failed",
+                style=style,
+            )
+            if outdated_app_store_link:
+                dialog.SetYesNoLabels("Open App Store", "Close")
+            response = dialog.ShowModal()
+            dialog.Destroy()
+            if outdated_app_store_link and response == wx.ID_YES:
+                self._open_app_store(outdated_app_store_link)
+            self._abort_build_after_gate()
             return
+
+        bridgeos_verified = (
+            preflight is not None
+            and preflight.bridge_train is not None
+            and preflight.bridge_train >= t2_preflight.MIN_SUPPORTED_BRIDGE_TRAIN
+        )
+        if not self._warn_outdated_host_os(include_t2_bridgeos_note=not bridgeos_verified):
+            self._abort_build_after_gate()
+            return
+
+        if preflight is not None and preflight.warnings:
+            summary = t2_preflight.format_preflight_summary(preflight)
+            logger.warning("T2 pre-flight warnings for %s:\n%s", target_model, summary)
+            dialog = wx.MessageDialog(
+                parent=self.frame_modal or self,
+                message=f"{summary}\n\nContinue building OpenCore?",
+                caption="T2 Pre-Flight Warnings",
+                style=wx.YES_NO | wx.ICON_WARNING,
+            )
+            response = dialog.ShowModal()
+            dialog.Destroy()
+            if response != wx.ID_YES:
+                self._abort_build_after_gate()
+                return
 
         while gui_support.PayloadMount(self.constants, self).is_unpack_finished() is False:
             wx.Yield()

@@ -142,7 +142,7 @@ def model_uses_amfipass(model: str, global_constants=None) -> bool:
     return False
 
 
-def outdated_host_os_warning(global_constants) -> tuple:
+def outdated_host_os_warning(global_constants, include_t2_bridgeos_note: bool = True) -> tuple:
     """
     Warn when this Mac runs a macOS older than the last version Apple supports on it.
 
@@ -152,7 +152,8 @@ def outdated_host_os_warning(global_constants) -> tuple:
     max_os) have no "last supported" version and are skipped too.
 
     On unsupported T2 Macs the message also explains that a Tahoe installation
-    does not update the T2 bridgeOS firmware.
+    does not update the T2 bridgeOS firmware unless include_t2_bridgeos_note is
+    False (e.g. when t2_preflight already verified bridgeOS >= 22P).
 
     Returns:
         tuple: (message, App Store link or None). message is "" when there is
@@ -197,7 +198,7 @@ def outdated_host_os_warning(global_constants) -> tuple:
             "Create macOS Installer in the main menu instead."
         )
 
-    if is_t2_mac(real_model):
+    if include_t2_bridgeos_note and is_t2_mac(real_model):
         message += (
             "\n\nBefore you start - update T2 bridgeOS firmware\n\n"
             "Unsupported T2 Macs do not receive T2 bridgeOS (iBridge) firmware updates during a "
