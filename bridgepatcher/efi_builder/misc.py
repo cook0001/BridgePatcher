@@ -615,15 +615,9 @@ class BuildMiscellaneous:
             if "boot-args" not in self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID]:
                 self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID].append("boot-args")
 
-            # Inject BridgeOSHardwareModel = j214kap into NVRAM for dropped T2 Macs
-            # This allows UpdateBrain and MobileSoftwareUpdate to resolve Tahoe BuildManifest identity
-            HW_NVRAM_UUID = "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14"
-            self._set_nvram_value(HW_NVRAM_UUID, "BridgeOSHardwareModel", "j214kap", overwrite=True)
-            self._set_nvram_value(APPLE_NVRAM_UUID, "BridgeOSHardwareModel", "j214kap", overwrite=True)
-            if HW_NVRAM_UUID not in self.config["NVRAM"]["Delete"]:
-                self.config["NVRAM"]["Delete"][HW_NVRAM_UUID] = []
-            if "BridgeOSHardwareModel" not in self.config["NVRAM"]["Delete"][HW_NVRAM_UUID]:
-                self.config["NVRAM"]["Delete"][HW_NVRAM_UUID].append("BridgeOSHardwareModel")
+            # Do not write BridgeOSHardwareModel into NVRAM: 4D1EDE05-... is read-only on
+            # real T2 UEFI (rejected with Security Violation) and T2TahoeFixup/T2IdentityDxe
+            # serve the target identity in memory. Still scrub any legacy 7C436110-... entry.
             if "BridgeOSHardwareModel" not in self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID]:
                 self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID].append("BridgeOSHardwareModel")
 

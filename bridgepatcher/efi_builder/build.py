@@ -182,7 +182,9 @@ class BuildOpenCore:
                     "DisableLinkeditJettison": True,
                     "PanicNoKextDump": True,
                     "DisableIoMapper": False,
-                    "DisableIoMapperMapping": True,
+                    # Keep AppleVTD::addMemoryRange intact: real T2 Macs have native DMAR
+                    # RMRRs and SEPM/BCE/ADIO/ANS2 require AppleVTD DMA once the iGPU loads.
+                    "DisableIoMapperMapping": False,
                 })
                 self.config.setdefault("Misc", {}).setdefault("Security", {})["SecureBootModel"] = "Disabled"
                 self.config.setdefault("UEFI", {}).setdefault("ProtocolOverrides", {})["DataHub"] = False
