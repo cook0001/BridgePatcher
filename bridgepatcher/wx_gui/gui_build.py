@@ -15,7 +15,10 @@ from ..datasets import os_data
 
 from ..efi_builder import build
 
-from ..support import global_settings
+from ..support import (
+    global_settings,
+    t2_preflight,
+)
 
 from ..wx_gui import (
     gui_main_menu,
@@ -178,6 +181,42 @@ class BuildFrame(wx.Frame):
         while gui_support.PayloadMount(self.constants, self).is_unpack_finished() is False:
             wx.Yield()
             time.sleep(self.constants.thread_sleep_interval)
+
+        target_model = self.constants.custom_model or self.constants.computer.real_model
+        host_model = self.constants.computer.real_model
+        if not self.constants.validate:
+            preflight = t2_preflight.run_t2_preflight(target_model, host_model)
+            if preflight.blocked:
+                summary = t2_preflight.format_preflight_summary(preflight)
+                logging.error(f"T2 pre-flight gate blocked build for {target_model}:\n{summary}")
+                dialog = wx.MessageDialog(
+                    parent=self,
+                    message=summary,
+                    caption="T2 Pre-Flight Check Failed",
+                    style=wx.OK | wx.ICON_ERROR,
+                )
+                dialog.ShowModal()
+                dialog.Destroy()
+                if hasattr(self, "build_button"):
+                    self.build_button.Enable()
+                self.return_button.Enable()
+                return
+            if preflight.warnings:
+                summary = t2_preflight.format_preflight_summary(preflight)
+                logging.warning(f"T2 pre-flight warnings for {target_model}:\n{summary}")
+                dialog = wx.MessageDialog(
+                    parent=self,
+                    message=f"{summary}\n\nContinue building OpenCore?",
+                    caption="T2 Pre-Flight Warnings",
+                    style=wx.YES_NO | wx.ICON_WARNING,
+                )
+                response = dialog.ShowModal()
+                dialog.Destroy()
+                if response != wx.ID_YES:
+                    if hasattr(self, "build_button"):
+                        self.build_button.Enable()
+                    self.return_button.Enable()
+                    return
 
         thread = threading.Thread(target=self._build)
         thread.start()
