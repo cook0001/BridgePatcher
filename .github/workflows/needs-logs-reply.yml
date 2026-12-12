@@ -1,0 +1,65 @@
+name: Needs Logs Instructions
+
+on:
+  issues:
+    types: [labeled]
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: needs-logs-reply-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  post-instructions:
+    name: Post Private Log Upload Instructions
+    if: github.repository == 'cook0001/BridgePatcher' && github.event.label.name == 'needs-logs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post encrypted upload instructions once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          MARKER="<!-- patchcraft-needs-logs-instructions -->"
+
+          if gh api --paginate "repos/${REPO_FULL}/issues/${ISSUE_NUMBER}/comments" --jq '.[].body' | grep -Fq "${MARKER}"; then
+            echo "Instructions already posted on ${REPO_FULL}#${ISSUE_NUMBER}; skipping."
+            exit 0
+          fi
+
+          BODY=$(cat <<EOF
+          ${MARKER}
+          Maintainers have enabled **private encrypted diagnostic log uploads** for \`${REPO_FULL}#${ISSUE_NUMBER}\`.
+
+          Your archive is encrypted locally on your Mac (\`.pcenc\` v1) before upload so only maintainers with the offline key can read it. Bundles are automatically deleted after 14 days.
+
+          ### Option 1: PatchCraft Diagnostics App (macOS 10.13+)
+          1. Download the latest release: https://github.com/cook0001/PatchCraft-Diagnostics/releases/latest
+          2. Open **PatchCraft Diagnostics.app**, click **Send Logs Privately...**, and paste this URL — or open this direct link:
+             \`patchcraft-diag://send-logs?repo=${REPO_FULL}&issue=${ISSUE_NUMBER}\`
+          3. Sign in with GitHub (Device Flow) and click **Encrypt & Upload**.
+
+          ### Option 2: Browser Upload (any OS)
+          If you already have a diagnostic \`.zip\` archive, upload it directly in your browser (encrypted locally via WebCrypto):
+          https://logs.patchcraft.dev/?repo=${REPO_FULL}&issue=${ISSUE_NUMBER}
+
+          ### Option 3: macOS Recovery / Terminal CLI
+          \`\`\`bash
+          zsh ./Collect-PatchCraft-Diagnostics.command --upload --upload-repo ${REPO_FULL} --upload-issue ${ISSUE_NUMBER}
+          \`\`\`
+
+          Once the upload completes, \`patchcraft-log-intake[bot]\` will automatically post your \`log_...\` Upload ID in this thread.
+          EOF
+          )
+
+          gh api "repos/${REPO_FULL}/issues/${ISSUE_NUMBER}/comments" \
+            -f body="${BODY}" \
+            --silent
