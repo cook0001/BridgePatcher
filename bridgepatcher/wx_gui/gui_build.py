@@ -15,13 +15,18 @@ from ..datasets import os_data
 
 from ..efi_builder import build
 
-from ..support import global_settings
+from ..support import (
+    global_settings,
+    t2_preflight,
+)
 
 from ..wx_gui import (
     gui_main_menu,
     gui_install_oc,
     gui_support
 )
+
+logger = logging.getLogger(__name__)
 
 class BuildFrame(wx.Frame):
     """
@@ -178,6 +183,59 @@ class BuildFrame(wx.Frame):
         while gui_support.PayloadMount(self.constants, self).is_unpack_finished() is False:
             wx.Yield()
             time.sleep(self.constants.thread_sleep_interval)
+
+        target_model = self.constants.custom_model or self.constants.computer.real_model
+        host_model = self.constants.computer.real_model
+        if not self.constants.validate:
+            preflight_holder: list[t2_preflight.T2PreflightResult] = []
+
+            def _run_preflight() -> None:
+                try:
+                    preflight_holder.append(t2_preflight.run_t2_preflight(target_model, host_model))
+                except (OSError, RuntimeError, ValueError) as exc:
+                    logger.warning("T2 pre-flight check failed unexpectedly: %s", exc)
+
+            preflight_thread = threading.Thread(target=_run_preflight)
+            preflight_thread.start()
+            gui_support.wait_for_thread(preflight_thread)
+
+            if not self or not self.frame_modal:
+                return
+
+            if preflight_holder:
+                preflight = preflight_holder[0]
+                dialog_parent = self.frame_modal or self
+                if preflight.blocked:
+                    summary = t2_preflight.format_preflight_summary(preflight)
+                    logger.error("T2 pre-flight gate blocked build for %s:\n%s", target_model, summary)
+                    dialog = wx.MessageDialog(
+                        parent=dialog_parent,
+                        message=summary,
+                        caption="T2 Pre-Flight Check Failed",
+                        style=wx.OK | wx.ICON_ERROR,
+                    )
+                    dialog.ShowModal()
+                    dialog.Destroy()
+                    if hasattr(self, "build_button"):
+                        self.build_button.Enable()
+                    self.return_button.Enable()
+                    return
+                if preflight.warnings:
+                    summary = t2_preflight.format_preflight_summary(preflight)
+                    logger.warning("T2 pre-flight warnings for %s:\n%s", target_model, summary)
+                    dialog = wx.MessageDialog(
+                        parent=dialog_parent,
+                        message=f"{summary}\n\nContinue building OpenCore?",
+                        caption="T2 Pre-Flight Warnings",
+                        style=wx.YES_NO | wx.ICON_WARNING,
+                    )
+                    response = dialog.ShowModal()
+                    dialog.Destroy()
+                    if response != wx.ID_YES:
+                        if hasattr(self, "build_button"):
+                            self.build_button.Enable()
+                        self.return_button.Enable()
+                        return
 
         thread = threading.Thread(target=self._build)
         thread.start()
