@@ -1,0 +1,70 @@
+name: Slash Commands
+
+on:
+  # zizmor: ignore[dangerous-triggers] slash commands require issue_comment; zero checkout of untrusted PR code, split least-privilege jobs, maintainer permission verified via API
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: slash-commands-${{ github.event.issue.number }}-${{ github.event.comment.id }}
+  cancel-in-progress: false
+
+jobs:
+  public:
+    name: Public Slash Command
+    if: >-
+      github.event.comment.user.type != 'Bot' &&
+      (startsWith(github.event.comment.body, '/help') ||
+       startsWith(github.event.comment.body, '/summarize') ||
+       startsWith(github.event.comment.body, '/status'))
+    uses: cook0001/.github/.github/workflows/slash-commands-public.yml@36a7651840b132682b83b135afbb9d3f2b7b58ed # main
+    permissions:
+      checks: read # read check runs for /summarize and /status
+      contents: read # inspect workflow_dispatch YAML for /help
+      issues: write # post replies and reactions
+      pull-requests: read # read PR metadata, reviews, and diffs
+      statuses: read # read commit statuses for /summarize and /status
+
+  maintainer:
+    name: Maintainer Slash Command
+    if: >-
+      github.event.comment.user.type != 'Bot' &&
+      (github.event.comment.author_association == 'OWNER' ||
+       github.event.comment.author_association == 'MEMBER' ||
+       github.event.comment.author_association == 'COLLABORATOR') &&
+      (startsWith(github.event.comment.body, '/rerun') ||
+       startsWith(github.event.comment.body, '/cancel') ||
+       startsWith(github.event.comment.body, '/update-branch') ||
+       startsWith(github.event.comment.body, '/merge') ||
+       startsWith(github.event.comment.body, '/automerge') ||
+       startsWith(github.event.comment.body, '/ready') ||
+       startsWith(github.event.comment.body, '/draft') ||
+       startsWith(github.event.comment.body, '/label') ||
+       startsWith(github.event.comment.body, '/unlabel') ||
+       startsWith(github.event.comment.body, '/needs-logs') ||
+       startsWith(github.event.comment.body, '/assign') ||
+       startsWith(github.event.comment.body, '/unassign') ||
+       startsWith(github.event.comment.body, '/close') ||
+       startsWith(github.event.comment.body, '/reopen') ||
+       startsWith(github.event.comment.body, '/duplicate') ||
+       startsWith(github.event.comment.body, '/lock') ||
+       startsWith(github.event.comment.body, '/unlock') ||
+       startsWith(github.event.comment.body, '/pin') ||
+       startsWith(github.event.comment.body, '/unpin') ||
+       startsWith(github.event.comment.body, '/retitle') ||
+       startsWith(github.event.comment.body, '/run') ||
+       startsWith(github.event.comment.body, '/rc') ||
+       startsWith(github.event.comment.body, '/release') ||
+       startsWith(github.event.comment.body, '/build') ||
+       startsWith(github.event.comment.body, '/test-cycle') ||
+       startsWith(github.event.comment.body, '/review'))
+    uses: cook0001/.github/.github/workflows/slash-commands-maintainer.yml@36a7651840b132682b83b135afbb9d3f2b7b58ed # main
+    permissions:
+      actions: write # rerun/cancel runs and dispatch workflows
+      checks: read # inspect PR check runs before /merge
+      contents: write # merge PRs and update PR branches
+      issues: write # post replies, reactions, triage, pin/unpin, retitle
+      pull-requests: write # merge, automerge, update-branch, ready/draft, review
+      statuses: read # inspect commit statuses before /merge
